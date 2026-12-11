@@ -1,5 +1,5 @@
 .env
 __pycache__/
-instance/dev.db
-.venv/ 
+instance/*.db
+.venv/
 .vscode/
