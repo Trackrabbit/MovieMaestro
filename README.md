@@ -1,0 +1,1 @@
+Tech stack: Python, Flask, SQLAlchemy
