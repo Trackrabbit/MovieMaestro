@@ -1,26 +1,27 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, current_app
 from sqlalchemy.exc import IntegrityError
-from werkzeug.security import generate_password_hash
+from werkzeug.security import generate_password_hash, check_password_hash
 
 from .extensions import db
 from .models import User
+
+from datetime import datetime, timedelta, timezone
+
+import jwt
 
 main_bp = Blueprint("main", __name__)
 
 MAX_USERNAME_LEN = 32
 MIN_PASSWORD_LEN = 8
 
-
 def error_response(code, message, status):
     return jsonify({"error": {"code": code, "message": message}}), status
-
 
 def valid_email(email):
     if email.count("@") != 1:
         return False
     local, domain = email.split("@")
     return bool(local) and "." in domain and not domain.startswith(".") and not domain.endswith(".")
-
 
 @main_bp.route("/")
 def index():
@@ -89,3 +90,35 @@ def register():
         ),
         201,
     )
+
+@main_bp.route("/auth/login", methods=["POST"])
+def login():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return error_response("INVALID_INPUT", "Request body must be a JSON object", 400)
+
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "")
+
+    if not username:
+        return error_response("INVALID_INPUT", "Username is required", 400)
+    if not password:
+        return error_response("INVALID_INPUT", "Password is required", 400)
+
+    user = User.query.filter_by(username=username).first()
+    if user is None or not check_password_hash(user.password_hash, password):
+        return error_response("INVALID_CREDENTIALS", "Invalid username or password", 401)
+
+    now = datetime.now(timezone.utc)
+    lifetime = current_app.config["JWT_LIFETIME_SECONDS"]
+    payload = {
+        "sub": str(user.id),
+        "role": "user",
+        "iat": now,
+        "exp": now + timedelta(seconds=lifetime),
+    }
+    token = jwt.encode(
+        payload, current_app.config["JWT_SECRET_KEY"], algorithm="HS256"
+    )
+
+    return jsonify({"access_token": token}), 200
