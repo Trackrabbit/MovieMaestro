@@ -1,6 +1,25 @@
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
+from sqlalchemy.exc import IntegrityError
+from werkzeug.security import generate_password_hash
+
+from .extensions import db
+from .models import User
 
 main_bp = Blueprint("main", __name__)
+
+MAX_USERNAME_LEN = 32
+MIN_PASSWORD_LEN = 8
+
+
+def error_response(code, message, status):
+    return jsonify({"error": {"code": code, "message": message}}), status
+
+
+def valid_email(email):
+    if email.count("@") != 1:
+        return False
+    local, domain = email.split("@")
+    return bool(local) and "." in domain and not domain.startswith(".") and not domain.endswith(".")
 
 
 @main_bp.route("/")
@@ -11,3 +30,62 @@ def index():
 @main_bp.route("/health", methods=["GET"])
 def health():
     return jsonify({"status": "ok"}), 200
+
+
+@main_bp.route("/auth/register", methods=["POST"])
+def register():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return error_response("INVALID_INPUT", "Request body must be a JSON object", 400)
+
+    username = str(data.get("username") or "").strip()
+    email = str(data.get("email") or "").strip()
+    password = str(data.get("password") or "").strip()
+
+    if not username:
+        return error_response("INVALID_INPUT", "Username is required", 400)
+    if not email:
+        return error_response("INVALID_INPUT", "Email is required", 400)
+    if not password:
+        return error_response("INVALID_INPUT", "Password is required", 400)
+
+    if len(username) > MAX_USERNAME_LEN:
+        return error_response(
+            "INVALID_INPUT", f"Username must be at most {MAX_USERNAME_LEN} characters", 400
+        )
+    if len(password) < MIN_PASSWORD_LEN:
+        return error_response(
+            "INVALID_INPUT", f"Password must be at least {MIN_PASSWORD_LEN} characters", 400
+        )
+    if not valid_email(email):
+        return error_response("INVALID_INPUT", "Email is not valid", 400)
+
+    if User.query.filter_by(username=username).first():
+        return error_response("USERNAME_TAKEN", "Username already exists", 409)
+    if User.query.filter_by(email=email).first():
+        return error_response("EMAIL_TAKEN", "Email already exists", 409)
+
+    user = User(
+        username=username,
+        email=email,
+        password_hash=generate_password_hash(password),
+    )
+    db.session.add(user)
+
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return error_response("CONFLICT", "Username or email already exists", 409)
+
+    return (
+        jsonify(
+            {
+                "id": user.id,
+                "username": user.username,
+                "email": user.email,
+                "created_at": user.created_at.isoformat(),
+            }
+        ),
+        201,
+    )
