@@ -1,4 +1,4 @@
-from flask import Blueprint, jsonify, request, current_app
+from flask import Blueprint, jsonify, request, current_app, g
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -6,10 +6,12 @@ from .extensions import db
 from .models import User
 
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 
 import jwt
 
 main_bp = Blueprint("main", __name__)
+auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
 MAX_USERNAME_LEN = 32
 MIN_PASSWORD_LEN = 8
@@ -32,6 +34,29 @@ def index():
 def health():
     return jsonify({"status": "ok"}), 200
 
+def require_auth(view):
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        header = request.headers.get("Authorization", "")
+        parts = header.split()
+        if len(parts) != 2 or parts[0].lower() != "bearer":
+            return error_response("UNAUTHORIZED", "Missing or invalid token", 401)
+
+        try:
+            payload = jwt.decode(
+                parts[1],
+                current_app.config["JWT_SECRET_KEY"],
+                algorithms=["HS256"],
+                options={"require": ["exp", "sub"]},
+            )
+            user_id = int(payload["sub"])
+        except (jwt.InvalidTokenError, ValueError, TypeError):
+            return error_response("UNAUTHORIZED", "Missing or invalid token", 401)
+
+        g.current_user_id = user_id
+        return view(*args, **kwargs)
+
+    return wrapper
 
 @main_bp.route("/auth/register", methods=["POST"])
 def register():
@@ -122,3 +147,19 @@ def login():
     )
 
     return jsonify({"access_token": token}), 200
+
+@auth_bp.route("/me", methods=["GET"])
+@require_auth
+def me():
+    user = db.session.get(User, g.current_user_id)
+    if user is None:
+        return error_response("UNAUTHORIZED", "Missing or invalid token", 401)
+
+    return jsonify(
+        {
+            "id": user.id,
+            "username": user.username,
+            "email": user.email,
+            "created_at": user.created_at.isoformat(),
+        }
+    ), 200
