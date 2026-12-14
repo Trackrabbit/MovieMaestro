@@ -17,6 +17,25 @@ MAX_USERNAME_LEN = 32
 MIN_PASSWORD_LEN = 8
 ALLOWED_PROFILE_FIELDS = {"username", "email"}
 
+DEFAULT_PAGE = 1
+DEFAULT_PER_PAGE = 10
+MAX_PER_PAGE = 50
+
+def parse_positive_int(name, default, maximum=None):
+    """Return (value, error_message). Exactly one is None."""
+    raw = request.args.get(name)
+    if raw is None:
+        return default, None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None, f"{name} must be an integer"
+    if value < 1:
+        return None, f"{name} must be at least 1"
+    if maximum is not None and value > maximum:
+        return None, f"{name} must be at most {maximum}"
+    return value, None
+
 def error_response(code, message, status):
     return jsonify({"error": {"code": code, "message": message}}), status
 
@@ -25,6 +44,47 @@ def valid_email(email):
         return False
     local, domain = email.split("@")
     return bool(local) and "." in domain and not domain.startswith(".") and not domain.endswith(".")
+
+def movie_to_dict(m):
+    return {
+        "id": m.id,
+        "title": m.title,
+        "release_year": m.release_year,
+        "duration_minutes": m.duration_minutes,
+        "genre": m.genre,
+        "description": m.description,
+        "created_at": m.created_at.isoformat(),
+        "user_id": m.user_id,
+    }
+
+def invalid(message):
+    return jsonify({"error": {"code": "INVALID_INPUT", "message": message}}), 400
+
+def get_movie_by_id(movie_id):
+    return db.session.get(Movie, movie_id)
+
+def invalid_input(message):
+    return jsonify({"error": {"code": "INVALID_INPUT",
+                              "message": message}}), 400
+
+def not_found():
+    return jsonify({"error": {"code": "NOT_FOUND",
+                              "message": "Movie not found"}}), 404
+
+
+def forbidden():
+    return jsonify({"error": {"code": "FORBIDDEN",
+                              "message": "You do not own this movie"}}), 403
+
+
+def get_owned_movie(movie_id):
+    """Return (movie, error_response). Exactly one of them is None."""
+    movie = db.session.get(Movie, movie_id)
+    if movie is None:
+        return None, not_found()
+    if movie.user_id != g.current_user_id:
+        return None, forbidden()
+    return movie, None
 
 @main_bp.route("/")
 def index():
@@ -234,27 +294,6 @@ def admin_ping():
 
     return jsonify({"ok": True, "message": "pong, admin", "user": user.username}), 200
 
-
-def movie_to_dict(m):
-    return {
-        "id": m.id,
-        "title": m.title,
-        "release_year": m.release_year,
-        "duration_minutes": m.duration_minutes,
-        "genre": m.genre,
-        "description": m.description,
-        "created_at": m.created_at.isoformat(),
-        "user_id": m.user_id,
-    }
-
-
-def invalid(message):
-    return jsonify({"error": {"code": "INVALID_INPUT", "message": message}}), 400
-
-def get_movie_by_id(movie_id):
-    return db.session.get(Movie, movie_id)
-
-
 @main_bp.route("/movies", methods=["POST"])
 @require_auth
 def create_movie():
@@ -298,12 +337,31 @@ def create_movie():
 @main_bp.route("/movies", methods=["GET"])
 @require_auth
 def list_movies():
-    movies = (
-        Movie.query.filter_by(user_id=g.current_user_id)
-        .order_by(Movie.created_at.desc())
-        .all()
-    )
-    return jsonify([movie_to_dict(m) for m in movies]), 200
+    page, err = parse_positive_int("page", DEFAULT_PAGE)
+    if err:
+        return invalid_input(err)
+    per_page, err = parse_positive_int("per_page", DEFAULT_PER_PAGE, MAX_PER_PAGE)
+    if err:
+        return invalid_input(err)
+
+    base = Movie.query.filter_by(user_id=g.current_user_id)
+
+    total = base.count()
+    pages = (total + per_page - 1) // per_page   # ceiling division
+
+    offset = (page - 1) * per_page
+    movies = (base.order_by(Movie.id.asc())
+                  .offset(offset)
+                  .limit(per_page)
+                  .all())
+
+    return jsonify({
+        "items": [movie_to_dict(m) for m in movies],
+        "page": page,
+        "per_page": per_page,
+        "total": total,
+        "pages": pages,
+    }), 200
 
 @main_bp.route("/movies/<int:movie_id>", methods=["GET"])
 @require_auth
@@ -313,26 +371,6 @@ def get_movie(movie_id):
         return error
     
     return jsonify(movie_to_dict(movie)), 200
-
-def not_found():
-    return jsonify({"error": {"code": "NOT_FOUND",
-                              "message": "Movie not found"}}), 404
-
-
-def forbidden():
-    return jsonify({"error": {"code": "FORBIDDEN",
-                              "message": "You do not own this movie"}}), 403
-
-
-def get_owned_movie(movie_id):
-    """Return (movie, error_response). Exactly one of them is None."""
-    movie = db.session.get(Movie, movie_id)
-    if movie is None:
-        return None, not_found()
-    if movie.user_id != g.current_user_id:
-        return None, forbidden()
-    return movie, None
-
 
 @main_bp.route("/movies/<int:movie_id>", methods=["PATCH"])
 @require_auth
