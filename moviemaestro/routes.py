@@ -308,10 +308,10 @@ def list_movies():
 @main_bp.route("/movies/<int:movie_id>", methods=["GET"])
 @require_auth
 def get_movie(movie_id):
-    movie = get_movie_by_id(movie_id)
-    if movie is None:
-        return jsonify({"error": {"code": "NOT_FOUND",
-                                  "message": "Movie not found"}}), 404
+    movie, error = get_owned_movie(movie_id)
+    if error:
+        return error
+    
     return jsonify(movie_to_dict(movie)), 200
 
 def not_found():
@@ -319,20 +319,27 @@ def not_found():
                               "message": "Movie not found"}}), 404
 
 
+def forbidden():
+    return jsonify({"error": {"code": "FORBIDDEN",
+                              "message": "You do not own this movie"}}), 403
+
+
 def get_owned_movie(movie_id):
+    """Return (movie, error_response). Exactly one of them is None."""
     movie = db.session.get(Movie, movie_id)
-    if movie is None: # or movie.user_id != g.current_user_id:
-        return None
-    return movie
+    if movie is None:
+        return None, not_found()
+    if movie.user_id != g.current_user_id:
+        return None, forbidden()
+    return movie, None
 
 
 @main_bp.route("/movies/<int:movie_id>", methods=["PATCH"])
 @require_auth
 def update_movie(movie_id):
-    movie = get_owned_movie(movie_id)
-    if movie is None:
-        return not_found()
-
+    movie, error = get_owned_movie(movie_id)
+    if error:
+        return error
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not data:
@@ -375,9 +382,9 @@ def update_movie(movie_id):
 @main_bp.route("/movies/<int:movie_id>", methods=["DELETE"])
 @require_auth
 def delete_movie(movie_id):
-    movie = get_owned_movie(movie_id)
-    if movie is None:
-        return not_found()
+    movie, error = get_owned_movie(movie_id)
+    if error:
+        return error
 
     db.session.delete(movie)
     db.session.commit()
