@@ -3,3 +3,4 @@ __pycache__/
 instance/*.db
 .venv/
 .vscode/
+attack_transcripts.sh

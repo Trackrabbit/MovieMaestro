@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+from sqlalchemy.orm import relationship
+
 from .extensions import db
 
 
@@ -20,6 +22,7 @@ class User(db.Model):
     def __repr__(self):
         return f"<User {self.username}>"
 
+    movies = relationship("Movie", back_populates="user", lazy="select")
 
 class Movie(db.Model):
     __tablename__ = "movies"
@@ -34,8 +37,6 @@ class Movie(db.Model):
         db.DateTime, nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
-    user_id = db.Column(
-        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
-    )
 
-    owner = db.relationship("User", backref=db.backref("movies", lazy=True))
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    user = db.relationship("User", back_populates="movies", lazy="select")
