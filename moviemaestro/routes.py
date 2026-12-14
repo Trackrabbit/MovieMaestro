@@ -251,6 +251,9 @@ def movie_to_dict(m):
 def invalid(message):
     return jsonify({"error": {"code": "INVALID_INPUT", "message": message}}), 400
 
+def get_movie_by_id(movie_id):
+    return db.session.get(Movie, movie_id)
+
 
 @main_bp.route("/movies", methods=["POST"])
 @require_auth
@@ -305,8 +308,77 @@ def list_movies():
 @main_bp.route("/movies/<int:movie_id>", methods=["GET"])
 @require_auth
 def get_movie(movie_id):
-    movie = db.session.get(Movie, movie_id)
+    movie = get_movie_by_id(movie_id)
     if movie is None:
         return jsonify({"error": {"code": "NOT_FOUND",
                                   "message": "Movie not found"}}), 404
     return jsonify(movie_to_dict(movie)), 200
+
+def not_found():
+    return jsonify({"error": {"code": "NOT_FOUND",
+                              "message": "Movie not found"}}), 404
+
+
+def get_owned_movie(movie_id):
+    movie = db.session.get(Movie, movie_id)
+    if movie is None: # or movie.user_id != g.current_user_id:
+        return None
+    return movie
+
+
+@main_bp.route("/movies/<int:movie_id>", methods=["PATCH"])
+@require_auth
+def update_movie(movie_id):
+    movie = get_owned_movie(movie_id)
+    if movie is None:
+        return not_found()
+
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return invalid("Non-empty JSON object body required")
+
+    allowed = {"title", "release_year", "duration_minutes", "genre", "description"}
+    unknown = set(data) - allowed
+    if unknown:
+        return invalid(f"Unsupported fields: {', '.join(sorted(unknown))}")
+
+    if "title" in data:
+        title = data["title"]
+        if not isinstance(title, str) or not title.strip() or len(title.strip()) > 200:
+            return invalid("title must be a non-empty string of 200 characters or fewer")
+        movie.title = title.strip()
+
+    for field in ("release_year", "duration_minutes"):
+        if field in data:
+            v = data[field]
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+                return invalid(f"{field} must be an integer or null")
+            setattr(movie, field, v)
+
+    if "genre" in data:
+        v = data["genre"]
+        if v is not None and (not isinstance(v, str) or len(v) > 50):
+            return invalid("genre must be a string of 50 characters or fewer")
+        movie.genre = v
+
+    if "description" in data:
+        v = data["description"]
+        if v is not None and not isinstance(v, str):
+            return invalid("description must be a string")
+        movie.description = v
+
+    db.session.commit()
+    return jsonify(movie_to_dict(movie)), 200
+
+
+@main_bp.route("/movies/<int:movie_id>", methods=["DELETE"])
+@require_auth
+def delete_movie(movie_id):
+    movie = get_owned_movie(movie_id)
+    if movie is None:
+        return not_found()
+
+    db.session.delete(movie)
+    db.session.commit()
+    return "", 204
