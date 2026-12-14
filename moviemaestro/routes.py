@@ -12,6 +12,7 @@ import jwt
 
 main_bp = Blueprint("main", __name__)
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
+movie_bp = Blueprint("movie", __name__, url_prefix="/movies")
 
 MAX_USERNAME_LEN = 32
 MIN_PASSWORD_LEN = 8
@@ -121,7 +122,7 @@ def require_auth(view):
 
     return wrapper
 
-@main_bp.route("/auth/register", methods=["POST"])
+@auth_bp.route("/register", methods=["POST"])
 def register():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -179,7 +180,7 @@ def register():
         201,
     )
 
-@main_bp.route("/auth/login", methods=["POST"])
+@auth_bp.route("/login", methods=["POST"])
 def login():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -294,7 +295,7 @@ def admin_ping():
 
     return jsonify({"ok": True, "message": "pong, admin", "user": user.username}), 200
 
-@main_bp.route("/movies", methods=["POST"])
+@movie_bp.route("", methods=["POST"])
 @require_auth
 def create_movie():
     data = request.get_json(silent=True)
@@ -334,7 +335,7 @@ def create_movie():
     return jsonify(movie_to_dict(movie)), 201
 
 
-@main_bp.route("/movies", methods=["GET"])
+@movie_bp.route("", methods=["GET"])
 @require_auth
 def list_movies():
     page, err = parse_positive_int("page", DEFAULT_PAGE)
@@ -363,7 +364,7 @@ def list_movies():
         "pages": pages,
     }), 200
 
-@main_bp.route("/movies/<int:movie_id>", methods=["GET"])
+@movie_bp.route("<int:movie_id>", methods=["GET"])
 @require_auth
 def get_movie(movie_id):
     movie, error = get_owned_movie(movie_id)
@@ -372,7 +373,7 @@ def get_movie(movie_id):
     
     return jsonify(movie_to_dict(movie)), 200
 
-@main_bp.route("/movies/<int:movie_id>", methods=["PATCH"])
+@movie_bp.route("<int:movie_id>", methods=["PATCH"])
 @require_auth
 def update_movie(movie_id):
     movie, error = get_owned_movie(movie_id)
@@ -417,7 +418,7 @@ def update_movie(movie_id):
     return jsonify(movie_to_dict(movie)), 200
 
 
-@main_bp.route("/movies/<int:movie_id>", methods=["DELETE"])
+@movie_bp.route("<int:movie_id>", methods=["DELETE"])
 @require_auth
 def delete_movie(movie_id):
     movie, error = get_owned_movie(movie_id)
