@@ -301,3 +301,12 @@ def list_movies():
         .all()
     )
     return jsonify([movie_to_dict(m) for m in movies]), 200
+
+@main_bp.route("/movies/<int:movie_id>", methods=["GET"])
+@require_auth
+def get_movie(movie_id):
+    movie = db.session.get(Movie, movie_id)
+    if movie is None:
+        return jsonify({"error": {"code": "NOT_FOUND",
+                                  "message": "Movie not found"}}), 404
+    return jsonify(movie_to_dict(movie)), 200
