@@ -1,0 +1,9 @@
+.env
+__pycache__/
+instance/*.db
+instance/
+.venv/
+.vscode/
+attack_transcripts.sh
+*.pyc
+.git 

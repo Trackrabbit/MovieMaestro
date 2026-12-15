@@ -1,117 +1,115 @@
-1. Core resource & ownership
+Project: MovieMaestro API
 
 
-Core resource is Movie, with a non-null user_id FK.
+Core resource & ownership
+
+
+Core resource: Movie with non-null user_id FK.
 Every movie is owned by exactly one user.
-get_owned_movie enforces:
-404 NOT_FOUND if the movie doesn’t exist.
-403 FORBIDDEN if it exists but user_id != g.current_user_id.
-2. Full CRUD, happy path
+get_owned_movie:
+404 if movie doesn’t exist.
+403 if exists but user_id != g.current_user_id.
+
+Auth & authorization
 
 
-With a valid non-admin user token:
+JWT-based auth with JWT_SECRET from env.
+require_auth:
+401 for missing/invalid token.
+Sets g.current_user_id and role.
+Admin-only route /auth/admin-ping:
+403 for non-admins.
+200 with {"message": "pong, admin", ...} for admins.
+
+Movies API
 
 
-Create:
-POST /movies → 201 CREATED
+Full CRUD for owner:
+POST /movies → 201, returns movie with user_id = current user.
+GET /movies/<id> → 200 for owner, 403 for non-owner, 404 if missing/deleted.
+PATCH /movies/<id> → 200 and persists changes.
+DELETE /movies/<id> → 204; later GET → 404.
+Pagination on GET /movies with page / per_page and metadata: page, pages, per_page, total.
 
-Body includes title, release_year, genre, duration_minutes, description.
-Response echoes the movie with user_id set to the current user.
-Read (single):
-GET /movies/<id> → 200 OK with full movie JSON.
-
-Update:
-PATCH /movies/<id> → 200 OK
-
-Updates allowed fields (e.g. title, description).
-Follow-up GET shows the changes persisted.
-Delete:
-DELETE /movies/<id> → 204 NO CONTENT
-
-Follow-up GET on the same ID → 404 NOT_FOUND.
-
-This proves create → read → update → read → delete → 404 for the owner.
-
-3. Auth vs authorization vs not found
+App structure & config
 
 
-You showed clear, consistent error behavior:
+App factory: moviemaestro.create_app(config_name) in moviemaestro/__init__.py.
+Config selected via config_by_name[config_name].
+Requires SQLALCHEMY_DATABASE_URI and JWT_SECRET; raises if missing.
+Extensions: db, migrate initialized in the factory.
+Blueprints: main_bp, auth_bp, movie_bp.
+WSGI entry: moviemaestro/wsgi.py:
+config_name = os.getenv("FLASK_CONFIG", "production")
+app = create_app(config_name)
+Health check: GET /health → {"status": "ok"}.
+
+Database & migrations
 
 
-Authentication failures (401 UNAUTHORIZED):
+Uses Postgres via SQLAlchemy.
+Local dev DATABASE_URL (host):
+postgresql+psycopg://moviemaestro:...@localhost:5432/moviemaestro_dev
+Inside Docker Compose, DATABASE_URL overridden to use hostname db:
+postgresql+psycopg://movie:...@db:5432/moviemaestro
+Migrations managed with Flask-Migrate / Alembic.
+Schema created with flask db upgrade (run inside the web container under Compose).
 
-No Authorization header.
-Garbage token.
-code: "UNAUTHORIZED", "Missing or invalid token".
-You correctly labeled these as authentication (server can’t tell who you are).
-Authorization failures (403 FORBIDDEN):
-
-Valid token for non-owner hitting another user’s movie (GET, PATCH, DELETE).
-code: "FORBIDDEN", "You do not own this movie".
-A later GET with the owner’s token showed the movie was unchanged.
-You correctly labeled these as authorization (server knows you, you’re just not allowed).
-Not found (404 NOT_FOUND):
-
-Requests to clearly missing IDs like /movies/999999.
-Requests to a movie after it was deleted.
-code: "NOT_FOUND", "Movie not found".
-
-All follow the global error contract:
-
-Json
-{
-  "error": {
-    "code": "...",
-    "message": "..."
-  }
-}
-4. Pagination
+Docker & Docker Compose
 
 
-GET /movies?page=1&per_page=2 (and page 2) as the owner:
+Dockerfile:
+
+Base: python:3.12-slim.
+WORKDIR /app.
+Install deps from requirements.txt (includes psycopg[binary] and gunicorn).
+Copy project code (with .dockerignore excluding .env, .venv, .git, pycache, local DB, etc.).
+Env: PYTHONUNBUFFERED=1, PYTHONDONTWRITEBYTECODE=1, PIP_NO_CACHE_DIR=1, FLASK_CONFIG=production.
+Runs as non-root appuser.
+EXPOSE 8000.
+CMD ["sh", "-c", "exec gunicorn -b 0.0.0.0:${PORT:-8000} moviemaestro.wsgi:app"].
+Compose (docker-compose.yml):
+
+web service:
+build: . from Dockerfile.
+ports: "8000:8000".
+env_file: .env.
+Overrides DATABASE_URL to use db hostname.
+depends_on db with condition: service_healthy.
+db service:
+image: postgres:16.
+POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB.
+Named volume db_data:/var/lib/postgresql/data for persistence.
+healthcheck using pg_isready.
+db_data named volume keeps data across docker compose down / up (only down -v wipes it).
+
+Runtime & env
 
 
-Responses were:
-200 OK.
-items array length ≤ per_page (2 items).
-Metadata included:
-page
-pages
-per_page
-total
+.env (not committed, not copied into image) holds:
+DATABASE_URL (host value; overridden in Compose).
+JWT_SECRET.
+FLASK_CONFIG (optional).
+.env.example documents all required vars with placeholders.
 
-This proves the list endpoint is bounded and returns pagination metadata.
-
-5. Admin-only route
+How to run
 
 
-For /auth/admin-ping:
+Local (host):
+flask --app moviemaestro:create_app db upgrade
+flask --app moviemaestro:create_app run --port 8000
+Docker image only:
+docker build -t moviemaestro-api .
+docker run --rm --env-file .env -p 8000:8000 moviemaestro-api
+Docker Compose (app + Postgres):
+docker compose up --build
+docker compose exec web flask --app moviemaestro:create_app db upgrade
+Verify: /health, register, login, movies.
+Restart & persistence: docker compose down → up -d → movie still present via db_data volume.
+
+Branch & git
 
 
-Non-admin token:
-
-403 FORBIDDEN, code: "FORBIDDEN", "Admin access required".
-Admin token:
-
-200 OK with:
-{
-  "message": "pong, admin",
-  "ok": true,
-  "user": "userb2"
-}
-
-This proves the admin-only route rejects non-admins and accepts admins.
-
-6. Git evidence
-
-
-On branch unit-3-movies, git log -5 --oneline showed:
-
-
-749bfe9 – Add GET /movies/<id> with JSON 404 for missing movies.
-b62414c – Add PATCH and DELETE /movies/:id with validation and error handling.
-02c3bb0 – Enforce movie ownership with 403 on GET, PATCH, DELETE.
-43a6d52 – Add pagination to GET /movies with validation, total count, stable ordering.
-4845f21 – Register movie_bp in app factory and fix movie route prefixes.
-
-These commits line up with what you proved via curl. Your only unstaged changes were docs (SUMMARY.md, MICRO_SUMMARY.md).
+Current branch: unit-4-containerization.
+.env ignored by git and not in image; .env.example tracked.
+Migrations tracked under migrations/.
