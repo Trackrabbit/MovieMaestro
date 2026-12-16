@@ -19,4 +19,4 @@ USER appuser
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "exec gunicorn -b 0.0.0.0:${PORT:-8000} moviemaestro.wsgi:app"]
+CMD ["sh", "-c", "flask --app moviemaestro:create_app db upgrade && exec gunicorn -b 0.0.0.0:${PORT:-8000} moviemaestro.wsgi:app"]
