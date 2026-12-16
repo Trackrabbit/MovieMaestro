@@ -113,3 +113,21 @@ Branch & git
 Current branch: unit-4-containerization.
 .env ignored by git and not in image; .env.example tracked.
 Migrations tracked under migrations/.
+
+Deployment target
+
+Deployed Dockerized app to Render as a Web Service using unit-4-containerization / v1.0.
+App served by Gunicorn inside the container, binding to 0.0.0.0:${PORT:-8000}.
+Production database
+
+Production DB is Neon Postgres using postgresql+psycopg://...&sslmode=require&channel_binding=require.
+DATABASE_URL and JWT_SECRET are set only in Render environment (not in .env or Git).
+Migrations in production
+
+Dockerfile CMD runs flask --app moviemaestro:create_app db upgrade before starting Gunicorn so Neon schema matches migrations.
+Health + parity
+
+/health returns {"status": "ok"} with 200 locally and on https://moviemaestro.onrender.com/health.
+Auth and movies endpoints verified with curl:
+/auth/register and /auth/login return the same statuses/JSON structure local vs live.
+/movies create + paginated list behave identically (same fields + pagination keys).
