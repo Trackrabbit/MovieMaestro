@@ -17,7 +17,7 @@ def create_app(config_name="development"):
 
     app = Flask(__name__)
     app.config.from_object(config_class)
-    print("SQLALCHEMY_DATABASE_URI:", app.config["SQLALCHEMY_DATABASE_URI"])
+    # print("SQLALCHEMY_DATABASE_URI:", app.config["SQLALCHEMY_DATABASE_URI"])
 
     for key in ("SQLALCHEMY_DATABASE_URI", "JWT_SECRET_KEY"):
         if not app.config.get(key):
